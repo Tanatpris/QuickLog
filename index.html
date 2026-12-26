@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f8fafc" id="meta-theme-color" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="จดไว" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <title>จดไว — บันทึกรายรับ-รายจ่าย สลิป & หนี้ค้างชำระ</title>
+
+  <!-- Prevent Flash of Wrong Theme (FOWT) before first paint -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('quicklog_theme');
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var theme = saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+        var meta = document.getElementById('meta-theme-color');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#0f172a' : '#f8fafc');
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    })();
+  </script>
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="app">
+    <!-- ==================== VIEW 1: QUICK LOG ==================== -->
+    <section class="view view--active" id="view-quick" aria-label="จดด่วน">
+      <!-- Top Summary Header -->
+      <header class="top-bar">
+        <div class="summary-strip" aria-live="polite">
+          <div class="summary-strip__label">วันนี้</div>
+          <div class="summary-strip__values">
+            <span class="summary-pill summary-pill--expense">
+              จ่าย <strong class="tnum" id="today-expense">-฿0.00</strong>
+            </span>
+            <span class="summary-pill summary-pill--income">
+              รับ <strong class="tnum" id="today-income">+฿0.00</strong>
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="icon-btn theme-toggle"
+          id="btn-theme-quick"
+          aria-label="สลับธีมสว่างและธีมมืด"
+          title="สลับธีมสว่าง/มืด"
+        >
+          <span class="theme-icon theme-icon--sun" aria-hidden="true">☀️</span>
+          <span class="theme-icon theme-icon--moon" aria-hidden="true">🌙</span>
+        </button>
+      </header>
+
+      <!-- Middle Display Zone -->
+      <div class="quick-stage">
+        <!-- Inline Error Banner (e.g., invalid slip / empty submit / quota error) -->
+        <div class="inline-alert" id="quick-error" role="alert" hidden>
+          <span class="inline-alert__icon" aria-hidden="true">⚠️</span>
+          <span class="inline-alert__text" id="quick-error-text"></span>
+          <button type="button" class="inline-alert__close" id="btn-close-quick-error" aria-label="ปิดการแจ้งเตือน">✕</button>
+        </div>
+
+        <!-- Slip Preview Card (Shown when slip attached) -->
+        <div class="slip-preview" id="slip-preview" hidden>
+          <button type="button" class="slip-preview__thumb-btn" id="btn-preview-slip-full" aria-label="ดูรูปสลิปขนาดเต็ม">
+            <img id="slip-preview-img" alt="พรีวิวสลิปที่แนบ" />
+          </button>
+          <div class="slip-preview__info">
+            <div class="slip-preview__title">แนบสลิปแล้ว <span class="tnum" id="slip-preview-size"></span></div>
+            <div class="slip-preview__hint">กด "บันทึก" ทิ้งไว้ได้เลย หรือกรอกยอดเพิ่ม</div>
+          </div>
+          <button type="button" class="icon-btn slip-preview__remove" id="btn-remove-slip" aria-label="ลบสลิปที่แนบ">✕</button>
+        </div>
+
+        <!-- Dynamic Amount Display -->
+        <div class="amount-box" id="amount-box" data-type="expense">
+          <div class="amount-display" id="amount-display" aria-live="polite">
+            <span class="amount-sign" id="amount-sign">-</span>
+            <span class="amount-currency">฿</span>
+            <span class="amount-value tnum" id="amount-value">0</span>
+          </div>
+          <div class="amount-subhint" id="amount-subhint">แตะตัวเลขด้านล่าง หรือแนบสลิปได้เลย</div>
+        </div>
+
+        <!-- Optional Note & Quick Category Chips -->
+        <div class="quick-meta">
+          <div class="note-input-wrap">
+            <input
+              type="text"
+              id="input-note"
+              class="note-input"
+              placeholder="+ โน้ตสั้นๆ เช่น กาแฟ, BTS, ค่าข้าว..."
+              maxlength="80"
+              autocomplete="off"
+              enterkeyhint="done"
+            />
+            <button type="button" class="note-clear-btn" id="btn-clear-note" aria-label="ล้างโน้ต" hidden>✕</button>
+          </div>
+          <div class="chip-row" id="category-chips" role="group" aria-label="หมวดหมู่ด่วน">
+            <!-- Populated dynamically based on expense/income -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Thumb Zone -->
+      <div class="thumb-zone">
+        <!-- Type Switcher + Slip Upload -->
+        <div class="mode-row">
+          <div class="segmented" role="tablist" aria-label="ประเภทรายการ">
+            <button type="button" class="segmented__btn segmented__btn--active" id="btn-type-expense" data-type="expense" role="tab" aria-selected="true">
+              รายจ่าย
+            </button>
+            <button type="button" class="segmented__btn" id="btn-type-income" data-type="income" role="tab" aria-selected="false">
+              รายรับ
+            </button>
+          </div>
+
+          <button type="button" class="slip-btn" id="btn-attach-slip">
+            <span class="slip-btn__icon" aria-hidden="true">📷</span>
+            <span id="slip-btn-label">แนบสลิป</span>
+          </button>
+          <input type="file" id="input-slip-file" accept="image/*" hidden />
+        </div>
+
+        <!-- Custom Numpad (No OS keyboard popup!) -->
+        <div class="numpad" id="numpad" role="group" aria-label="แป้นพิมพ์ตัวเลข">
+          <button type="button" class="numpad__key" data-key="7">7</button>
+          <button type="button" class="numpad__key" data-key="8">8</button>
+          <button type="button" class="numpad__key" data-key="9">9</button>
+          <button type="button" class="numpad__key numpad__key--fn" data-key="backspace" aria-label="ลบตัวเลขทีละตัว (กดค้างเพื่อล้าง)" title="ลบ (กดค้างเพื่อล้าง)">⌫</button>
+
+          <button type="button" class="numpad__key" data-key="4">4</button>
+          <button type="button" class="numpad__key" data-key="5">5</button>
+          <button type="button" class="numpad__key" data-key="6">6</button>
+          <button type="button" class="numpad__key numpad__key--fn" data-key="clear" aria-label="ล้างตัวเลขทั้งหมด">C</button>
+
+          <button type="button" class="numpad__key" data-key="1">1</button>
+          <button type="button" class="numpad__key" data-key="2">2</button>
+          <button type="button" class="numpad__key" data-key="3">3</button>
+          <button type="button" class="numpad__key numpad__key--fn" data-key=".">.</button>
+
+          <button type="button" class="numpad__key" data-key="00">00</button>
+          <button type="button" class="numpad__key" data-key="0">0</button>
+          <button type="button" class="numpad__key numpad__key--submit" id="btn-submit" data-key="submit">
+            <span class="submit-icon" aria-hidden="true">✓</span>
+            <span>บันทึก</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: HISTORY ==================== -->
+    <section class="view" id="view-history" aria-label="รายการย้อนหลัง" hidden>
+      <header class="top-bar top-bar--column">
+        <div class="top-bar__row">
+          <div>
+            <h1 class="page-title">รายการทั้งหมด</h1>
+            <div class="balance-line">
+              คงเหลือสุทธิ <strong class="tnum" id="history-balance">฿0.00</strong>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="icon-btn theme-toggle"
+            aria-label="สลับธีมสว่างและธีมมืด"
+            title="สลับธีมสว่าง/มืด"
+          >
+            <span class="theme-icon theme-icon--sun" aria-hidden="true">☀️</span>
+            <span class="theme-icon theme-icon--moon" aria-hidden="true">🌙</span>
+          </button>
+        </div>
+
+        <div class="history-totals">
+          <div class="total-card total-card--expense">
+            <span class="total-card__label">รายจ่ายรวม</span>
+            <span class="total-card__val tnum" id="history-total-expense">-฿0.00</span>
+          </div>
+          <div class="total-card total-card--income">
+            <span class="total-card__label">รายรับรวม</span>
+            <span class="total-card__val tnum" id="history-total-income">+฿0.00</span>
+          </div>
+        </div>
+
+        <div class="filter-row" id="history-filters" role="tablist" aria-label="กรองรายการ">
+          <button type="button" class="filter-chip filter-chip--active" data-filter="all" role="tab" aria-selected="true">ทั้งหมด</button>
+          <button type="button" class="filter-chip" data-filter="expense" role="tab" aria-selected="false">รายจ่าย</button>
+          <button type="button" class="filter-chip" data-filter="income" role="tab" aria-selected="false">รายรับ</button>
+          <button type="button" class="filter-chip filter-chip--warn" data-filter="pending" role="tab" aria-selected="false">
+            รอใส่ยอด <span class="badge tnum" id="pending-count">0</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="scroll-area" id="history-scroll">
+        <!-- History Error State -->
+        <div class="state-card state-card--error" id="history-error" hidden>
+          <div class="state-card__icon" aria-hidden="true">⚠️</div>
+          <h2 class="state-card__title">โหลดรายการไม่สำเร็จ</h2>
+          <p class="state-card__desc" id="history-error-text">ไม่สามารถอ่านฐานข้อมูลในเครื่องได้</p>
+          <button type="button" class="btn btn--primary" id="btn-retry-history">ลองโหลดใหม่</button>
+        </div>
+
+        <!-- History Empty State -->
+        <div class="state-card" id="history-empty" hidden>
+          <div class="state-card__icon" aria-hidden="true">📒</div>
+          <h2 class="state-card__title" id="history-empty-title">ยังไม่มีรายการบันทึก</h2>
+          <p class="state-card__desc" id="history-empty-desc">เริ่มจดรายรับ-รายจ่ายหรือแนบสลิปเก็บไว้ได้เลย ใช้เวลาไม่ถึง 3 วินาที</p>
+          <button type="button" class="btn btn--primary" id="btn-empty-cta">⚡ ไปจดรายการแรก</button>
+        </div>
+
+        <!-- Grouped Transaction List -->
+        <div class="history-list" id="history-list"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: DEBTS TRACKER ==================== -->
+    <section class="view" id="view-debts" aria-label="ติดตามหนี้ค้างชำระ" hidden>
+      <header class="top-bar top-bar--column">
+        <div class="top-bar__row">
+          <div>
+            <h1 class="page-title">หนี้ค้างชำระ</h1>
+            <div class="balance-line" id="debts-overdue-summary">
+              ติดตามยอดค้างจ่าย &amp; เงินรอรับคืน
+            </div>
+          </div>
+          <button
+            type="button"
+            class="icon-btn theme-toggle"
+            aria-label="สลับธีมสว่างและธีมมืด"
+            title="สลับธีมสว่าง/มืด"
+          >
+            <span class="theme-icon theme-icon--sun" aria-hidden="true">☀️</span>
+            <span class="theme-icon theme-icon--moon" aria-hidden="true">🌙</span>
+          </button>
+        </div>
+
+        <div class="history-totals">
+          <div class="total-card total-card--expense">
+            <span class="total-card__label">เราต้องจ่ายคงเหลือ</span>
+            <span class="total-card__val tnum" id="debts-total-owe">฿0.00</span>
+          </div>
+          <div class="total-card total-card--income">
+            <span class="total-card__label">รอรับคืนคงเหลือ</span>
+            <span class="total-card__val tnum" id="debts-total-owed">฿0.00</span>
+          </div>
+        </div>
+
+        <div class="filter-row" id="debts-filters" role="tablist" aria-label="กรองรายการหนี้">
+          <button type="button" class="filter-chip filter-chip--active" data-debt-filter="open" role="tab" aria-selected="true">
+            ค้างอยู่ <span class="badge tnum" id="debts-open-count">0</span>
+          </button>
+          <button type="button" class="filter-chip" data-debt-filter="owe" role="tab" aria-selected="false">เราต้องจ่าย</button>
+          <button type="button" class="filter-chip" data-debt-filter="owed" role="tab" aria-selected="false">เขาค้างเรา</button>
+          <button type="button" class="filter-chip" data-debt-filter="paid" role="tab" aria-selected="false">ชำระครบแล้ว</button>
+        </div>
+      </header>
+
+      <div class="scroll-area scroll-area--with-dock" id="debts-scroll">
+        <!-- Debts Error State -->
+        <div class="state-card state-card--error" id="debts-error" hidden>
+          <div class="state-card__icon" aria-hidden="true">⚠️</div>
+          <h2 class="state-card__title">โหลดรายการหนี้ไม่สำเร็จ</h2>
+          <p class="state-card__desc" id="debts-error-text">ไม่สามารถอ่านฐานข้อมูลในเครื่องได้</p>
+          <button type="button" class="btn btn--primary" id="btn-retry-debts">ลองโหลดใหม่</button>
+        </div>
+
+        <!-- Debts Empty State -->
+        <div class="state-card" id="debts-empty" hidden>
+          <div class="state-card__icon" aria-hidden="true">🧾</div>
+          <h2 class="state-card__title" id="debts-empty-title">ยังไม่มีรายการหนี้ค้างชำระ</h2>
+          <p class="state-card__desc" id="debts-empty-desc">เพิ่มบิลค้างจ่าย บัตรเครดิต หรือยอดที่เพื่อนยืมไว้ เพื่อติดตามวันครบกำหนดและทยอยจ่ายได้เลย</p>
+          <button type="button" class="btn btn--primary" id="btn-debts-empty-cta">+ เพิ่มรายการหนี้แรก</button>
+        </div>
+
+        <!-- Debt Cards List -->
+        <div class="debts-list" id="debts-list"></div>
+      </div>
+
+      <!-- Thumb-Zone Bottom Docked CTA (UX Rule #1) -->
+      <div class="bottom-dock">
+        <button type="button" class="btn btn--primary btn--block" id="btn-add-debt">
+          <span>+ เพิ่มหนี้ค้างชำระ / บิลรอจ่าย</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: BACKUP & RESTORE ==================== -->
+    <section class="view" id="view-backup" aria-label="สำรองและนำเข้าข้อมูล" hidden>
+      <header class="top-bar">
+        <div>
+          <h1 class="page-title">สำรอง & นำเข้าข้อมูล</h1>
+          <p class="page-subtitle">เซฟไฟล์เก็บไว้และนำกลับมาใช้ได้ตลอดเวลา</p>
+        </div>
+        <button
+          type="button"
+          class="icon-btn theme-toggle"
+          aria-label="สลับธีมสว่างและธีมมืด"
+          title="สลับธีมสว่าง/มืด"
+        >
+          <span class="theme-icon theme-icon--sun" aria-hidden="true">☀️</span>
+          <span class="theme-icon theme-icon--moon" aria-hidden="true">🌙</span>
+        </button>
+      </header>
+
+      <div class="scroll-area backup-content">
+        <!-- Stats Card -->
+        <div class="card stats-card">
+          <h2 class="card__title">ข้อมูลในเครื่องปัจจุบัน</h2>
+          <dl class="stats-grid">
+            <div class="stats-row">
+              <dt>รายการรับ-จ่ายทั้งหมด</dt>
+              <dd class="tnum" id="stat-entries">0 รายการ</dd>
+            </div>
+            <div class="stats-row">
+              <dt>รายการหนี้ค้างชำระ</dt>
+              <dd class="tnum" id="stat-debts">0 รายการ</dd>
+            </div>
+            <div class="stats-row">
+              <dt>รูปสลิปที่เก็บไว้</dt>
+              <dd class="tnum" id="stat-slips">0 รูป (0 KB)</dd>
+            </div>
+            <div class="stats-row">
+              <dt>สำรองไฟล์ล่าสุด</dt>
+              <dd class="tnum" id="stat-last-backup">ยังไม่เคยสำรอง</dd>
+            </div>
+          </dl>
+          <div class="backup-reminder" id="backup-reminder" hidden>
+            💡 แนะนำให้กดบันทึกไฟล์สำรองไว้ เพื่อป้องกันเบราว์เซอร์ล้างข้อมูลอัตโนมัติ
+          </div>
+        </div>
+
+        <!-- Backup/Import Error State -->
+        <div class="state-card state-card--error state-card--compact" id="backup-error" role="alert" hidden>
+          <div class="state-card__icon" aria-hidden="true">⚠️</div>
+          <h3 class="state-card__title">นำเข้าไฟล์ไม่สำเร็จ</h3>
+          <p class="state-card__desc" id="backup-error-text"></p>
+          <p class="state-card__safe">ข้อมูลเดิมของคุณยังคงปลอดภัยครบถ้วน</p>
+          <button type="button" class="btn btn--secondary" id="btn-retry-import">เลือกไฟล์อื่น</button>
+        </div>
+
+        <!-- Actions in Bottom-Friendly Order -->
+        <div class="backup-actions">
+          <button type="button" class="btn btn--primary btn--block" id="btn-export-json">
+            <span>⬇ บันทึกไฟล์สำรอง (.json)</span>
+            <small>เก็บครบทุกรายการ รับ-จ่าย, สลิป และหนี้ค้างชำระ</small>
+          </button>
+
+          <button type="button" class="btn btn--secondary btn--block" id="btn-export-csv">
+            <span>📊 ส่งออกตาราง (.csv)</span>
+            <small>เปิดดูใน Excel / Google Sheets</small>
+          </button>
+
+          <button type="button" class="btn btn--outline btn--block" id="btn-import-json">
+            <span>⬆ นำเข้าไฟล์สำรอง (.json)</span>
+            <small>กู้คืนหรือผสานข้อมูลจากไฟล์ที่เคยเซฟ</small>
+          </button>
+          <input type="file" id="input-import-file" accept=".json,application/json" hidden />
+
+          <div class="danger-zone">
+            <div class="danger-zone__label">พื้นที่อันตราย (ต้องกดค้างเพื่อยืนยัน)</div>
+            <button
+              type="button"
+              class="hold-btn hold-btn--danger"
+              id="btn-reset-all"
+              data-hold-ms="1500"
+            >
+              <span class="hold-btn__progress" aria-hidden="true"></span>
+              <span class="hold-btn__label">⚠ กดค้าง 1.5 วิ เพื่อล้างข้อมูลทั้งหมด</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== FLOATING TOAST (UNDO) ==================== -->
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+      <span class="toast__msg" id="toast-msg"></span>
+      <button type="button" class="toast__action" id="toast-undo" hidden>ย้อนกลับ</button>
+    </div>
+
+    <!-- ==================== BOTTOM NAVIGATION ==================== -->
+    <nav class="bottom-nav" aria-label="เมนูหลัก">
+      <button type="button" class="nav-btn nav-btn--active" data-view="quick" aria-current="page">
+        <span class="nav-btn__icon" aria-hidden="true">⚡</span>
+        <span class="nav-btn__label">จดด่วน</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="history">
+        <span class="nav-btn__icon" aria-hidden="true">📋</span>
+        <span class="nav-btn__label">รายการ</span>
+        <span class="nav-dot" id="nav-pending-dot" hidden></span>
+      </button>
+      <button type="button" class="nav-btn" data-view="debts">
+        <span class="nav-btn__icon" aria-hidden="true">💳</span>
+        <span class="nav-btn__label">หนี้</span>
+        <span class="nav-dot nav-dot--danger" id="nav-overdue-dot" hidden></span>
+      </button>
+      <button type="button" class="nav-btn" data-view="backup">
+        <span class="nav-btn__icon" aria-hidden="true">💾</span>
+        <span class="nav-btn__label">สำรอง</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ==================== MODAL: EDIT ENTRY BOTTOM SHEET ==================== -->
+  <div class="modal-backdrop" id="modal-edit" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+      <div class="bottom-sheet__header">
+        <h2 class="bottom-sheet__title" id="edit-modal-title">แก้ไขรายการ</h2>
+        <button type="button" class="icon-btn" id="btn-close-edit" aria-label="ปิดหน้าต่างแก้ไข">✕</button>
+      </div>
+
+      <div class="bottom-sheet__body">
+        <div class="edit-slip-box" id="edit-slip-box" hidden>
+          <img id="edit-slip-img" alt="รูปสลิปของรายการ" />
+          <div class="edit-slip-actions">
+            <button type="button" class="btn btn--secondary btn--sm" id="btn-edit-view-slip">ดูเต็มจอ</button>
+            <button type="button" class="btn btn--secondary btn--sm" id="btn-edit-replace-slip">เปลี่ยนสลิป</button>
+            <button type="button" class="btn btn--ghost-danger btn--sm" id="btn-edit-remove-slip">ถอดสลิป</button>
+          </div>
+        </div>
+
+        <button type="button" class="btn btn--outline btn--block btn--sm" id="btn-edit-add-slip" hidden>
+          📷 เพิ่มรูปสลิปให้รายการนี้
+        </button>
+        <input type="file" id="input-edit-slip" accept="image/*" hidden />
+
+        <div class="field-group">
+          <label class="field-label">ประเภท</label>
+          <div class="segmented" id="edit-type-segmented">
+            <button type="button" class="segmented__btn" data-edit-type="expense">รายจ่าย</button>
+            <button type="button" class="segmented__btn" data-edit-type="income">รายรับ</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="edit-amount">จำนวนเงิน (บาท)</label>
+          <input
+            type="text"
+            inputmode="decimal"
+            id="edit-amount"
+            class="text-input text-input--amount tnum"
+            placeholder="0.00 (เว้นว่างได้ถ้ามีสลิป)"
+          />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="edit-category">หมวดหมู่</label>
+          <div class="chip-row" id="edit-category-chips"></div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="edit-note">โน้ต</label>
+          <input type="text" id="edit-note" class="text-input" maxlength="80" placeholder="รายละเอียดเพิ่มเติม..." />
+        </div>
+
+        <div class="inline-alert" id="edit-error" role="alert" hidden>
+          <span class="inline-alert__icon" aria-hidden="true">⚠️</span>
+          <span class="inline-alert__text" id="edit-error-text"></span>
+        </div>
+      </div>
+
+      <div class="bottom-sheet__footer">
+        <button type="button" class="btn btn--ghost-danger" id="btn-edit-delete">🗑 ลบ</button>
+        <button type="button" class="btn btn--primary btn--flex" id="btn-edit-save">✓ บันทึกการแก้ไข</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: IMPORT PREVIEW SHEET ==================== -->
+  <div class="modal-backdrop" id="modal-import" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
+      <div class="bottom-sheet__header">
+        <h2 class="bottom-sheet__title" id="import-modal-title">ตรวจสอบไฟล์ก่อนนำเข้า</h2>
+        <button type="button" class="icon-btn" id="btn-close-import" aria-label="ยกเลิกการนำเข้า">✕</button>
+      </div>
+
+      <div class="bottom-sheet__body">
+        <div class="card stats-card">
+          <dl class="stats-grid">
+            <div class="stats-row">
+              <dt>ไฟล์ที่เลือก</dt>
+              <dd id="import-filename">-</dd>
+            </div>
+            <div class="stats-row">
+              <dt>รายการรับ-จ่ายในไฟล์</dt>
+              <dd class="tnum" id="import-count">0 รายการ</dd>
+            </div>
+            <div class="stats-row">
+              <dt>รายการหนี้ในไฟล์</dt>
+              <dd class="tnum" id="import-debt-count">0 รายการ</dd>
+            </div>
+            <div class="stats-row">
+              <dt>รายการใหม่ที่จะเพิ่ม</dt>
+              <dd class="tnum" id="import-new-count">0 รายการ</dd>
+            </div>
+            <div class="stats-row">
+              <dt>รูปสลิปในไฟล์</dt>
+              <dd class="tnum" id="import-slip-count">0 รูป</dd>
+            </div>
+          </dl>
+        </div>
+        <p class="helper-text">
+          แนะนำ <strong>ผสานข้อมูล</strong> เพื่อเก็บรายการเดิมไว้และเพิ่มเฉพาะรายการที่ยังไม่มี
+        </p>
+      </div>
+
+      <div class="bottom-sheet__footer bottom-sheet__footer--col">
+        <button type="button" class="btn btn--primary btn--block" id="btn-import-merge">
+          ➕ ผสานเข้ากับข้อมูลเดิม (แนะนำ)
+        </button>
+        <button
+          type="button"
+          class="hold-btn hold-btn--danger"
+          id="btn-import-replace"
+          data-hold-ms="1500"
+        >
+          <span class="hold-btn__progress" aria-hidden="true"></span>
+          <span class="hold-btn__label">⚠ กดค้าง 1.5 วิ เพื่อแทนที่ข้อมูลเดิมทั้งหมด</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ADD / EDIT DEBT SHEET ==================== -->
+  <div class="modal-backdrop" id="modal-debt" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="debt-modal-title">
+      <div class="bottom-sheet__header">
+        <h2 class="bottom-sheet__title" id="debt-modal-title">เพิ่มหนี้ค้างชำระ</h2>
+        <button type="button" class="icon-btn" id="btn-close-debt" aria-label="ปิดหน้าต่างหนี้">✕</button>
+      </div>
+
+      <div class="bottom-sheet__body">
+        <div class="field-group">
+          <label class="field-label">ฝั่งรายการหนี้</label>
+          <div class="segmented" id="debt-direction-segmented">
+            <button type="button" class="segmented__btn segmented__btn--active" data-debt-dir="owe">เราต้องจ่าย (ค้างเขา)</button>
+            <button type="button" class="segmented__btn" data-debt-dir="owed">รอรับคืน (เขาค้างเรา)</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="debt-title">ชื่อรายการ / เจ้าหนี้หรือลูกหนี้</label>
+          <input
+            type="text"
+            id="debt-title"
+            class="text-input"
+            maxlength="80"
+            placeholder="เช่น บัตรเครดิต, ค่าหอ, ยืมคุณเอ..."
+          />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="debt-total">ยอดหนี้ทั้งหมด (บาท)</label>
+          <input
+            type="text"
+            inputmode="decimal"
+            id="debt-total"
+            class="text-input text-input--amount tnum"
+            placeholder="0.00"
+          />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="debt-due">วันครบกำหนดชำระ (ไม่บังคับ)</label>
+          <input type="date" id="debt-due" class="text-input tnum" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="debt-note">รายละเอียด / เลขบัญชี (ไม่บังคับ)</label>
+          <input type="text" id="debt-note" class="text-input" maxlength="120" placeholder="เช่น ผ่อนงวด 2/6, โอนกสิกร..." />
+        </div>
+
+        <div class="inline-alert" id="debt-error" role="alert" hidden>
+          <span class="inline-alert__icon" aria-hidden="true">⚠️</span>
+          <span class="inline-alert__text" id="debt-error-text"></span>
+        </div>
+      </div>
+
+      <div class="bottom-sheet__footer">
+        <button type="button" class="btn btn--ghost-danger" id="btn-debt-delete" hidden>🗑 ลบ</button>
+        <button type="button" class="btn btn--primary btn--flex" id="btn-debt-save">✓ บันทึกรายการหนี้</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PAY DEBT SHEET ==================== -->
+  <div class="modal-backdrop" id="modal-debt-pay" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="pay-modal-title">
+      <div class="bottom-sheet__header">
+        <h2 class="bottom-sheet__title" id="pay-modal-title">บันทึกการชำระหนี้</h2>
+        <button type="button" class="icon-btn" id="btn-close-pay" aria-label="ปิดหน้าต่างชำระหนี้">✕</button>
+      </div>
+
+      <div class="bottom-sheet__body">
+        <div class="card stats-card">
+          <div class="pay-target-title" id="pay-debt-title">-</div>
+          <dl class="stats-grid">
+            <div class="stats-row">
+              <dt>ยอดคงเหลือปัจจุบัน</dt>
+              <dd class="tnum" id="pay-debt-remaining">฿0.00</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="pay-amount">ยอดที่ชำระครั้งนี้ (บาท)</label>
+          <input
+            type="text"
+            inputmode="decimal"
+            id="pay-amount"
+            class="text-input text-input--amount tnum"
+            placeholder="0.00"
+          />
+          <div class="quick-pay-row">
+            <button type="button" class="chip" id="btn-pay-full">จ่ายปิดยอดทั้งหมด</button>
+            <button type="button" class="chip" id="btn-pay-half">จ่ายครึ่งหนึ่ง</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="checkbox-row">
+            <input type="checkbox" id="pay-sync-ledger" checked />
+            <span id="pay-sync-label">บันทึกลงรายการรายจ่ายอัตโนมัติ</span>
+          </label>
+        </div>
+
+        <div class="field-group" id="pay-slip-group">
+          <div class="slip-preview" id="pay-slip-preview" hidden>
+            <button type="button" class="slip-preview__thumb-btn" id="btn-pay-view-slip" aria-label="ดูรูปสลิปจ่ายหนี้">
+              <img id="pay-slip-img" alt="พรีวิวสลิปจ่ายหนี้" />
+            </button>
+            <div class="slip-preview__info">
+              <div class="slip-preview__title">แนบสลิปแล้ว <span class="tnum" id="pay-slip-size"></span></div>
+              <div class="slip-preview__hint">จะถูกเก็บพร้อมรายการในประวัติด้วย</div>
+            </div>
+            <button type="button" class="icon-btn slip-preview__remove" id="btn-pay-remove-slip" aria-label="ถอดสลิป">✕</button>
+          </div>
+          <button type="button" class="btn btn--outline btn--block btn--sm" id="btn-pay-attach-slip">
+            📷 แนบสลิปการจ่ายหนี้ (ไม่บังคับ)
+          </button>
+          <input type="file" id="input-pay-slip" accept="image/*" hidden />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="pay-note">โน้ต (ไม่บังคับ)</label>
+          <input type="text" id="pay-note" class="text-input" maxlength="80" placeholder="เช่น โอนผ่านแอป..." />
+        </div>
+
+        <div class="inline-alert" id="pay-error" role="alert" hidden>
+          <span class="inline-alert__icon" aria-hidden="true">⚠️</span>
+          <span class="inline-alert__text" id="pay-error-text"></span>
+        </div>
+      </div>
+
+      <div class="bottom-sheet__footer">
+        <button type="button" class="btn btn--primary btn--block" id="btn-pay-confirm">✓ ยืนยันการชำระ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: FULLSCREEN SLIP VIEWER ==================== -->
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="ดูรูปสลิปขนาดเต็ม">
+    <div class="lightbox__bar">
+      <span class="lightbox__title" id="lightbox-title">รูปสลิป</span>
+      <button type="button" class="icon-btn lightbox__close" id="btn-close-lightbox" aria-label="ปิดรูปสลิป">✕</button>
+    </div>
+    <div class="lightbox__stage" id="lightbox-stage">
+      <img id="lightbox-img" alt="รูปสลิปขนาดเต็ม" />
+    </div>
+  </div>
+
+  <script src="db.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
