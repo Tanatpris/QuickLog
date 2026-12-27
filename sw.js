@@ -2,7 +2,7 @@
    จดไว — Service Worker (Offline-first App Shell Cache)
    ========================================================= */
 
-const CACHE_NAME = 'quick-slip-ledger-v3';
+const CACHE_NAME = 'quick-slip-ledger-v4';
 const CORE_ASSETS = [
   './',
   './index.html',

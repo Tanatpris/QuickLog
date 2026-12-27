@@ -8,9 +8,10 @@
   'use strict';
 
   const DB_NAME = 'QuickSlipLedgerDB';
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
   const STORE_ENTRIES = 'entries';
   const STORE_DEBTS = 'debts';
+  const STORE_META = 'meta';
   const BACKUP_APP_ID = 'quick-slip-ledger';
   const BACKUP_VERSION = 2;
 
@@ -35,6 +36,9 @@
         if (!db.objectStoreNames.contains(STORE_DEBTS)) {
           const debtStore = db.createObjectStore(STORE_DEBTS, { keyPath: 'id' });
           debtStore.createIndex('createdAt', 'createdAt', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORE_META)) {
+          db.createObjectStore(STORE_META, { keyPath: 'key' });
         }
       };
 
@@ -130,6 +134,38 @@
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_DEBTS, 'readwrite');
       tx.objectStore(STORE_DEBTS).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(mapStorageError(tx.error));
+    });
+  }
+
+  /* ==================== Meta Store (File Handles, etc.) ==================== */
+
+  async function getMeta(key) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readonly');
+      const req = tx.objectStore(STORE_META).get(key);
+      req.onsuccess = () => resolve(req.result ? req.result.value : null);
+      req.onerror = () => reject(mapStorageError(req.error));
+    });
+  }
+
+  async function setMeta(key, value) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).put({ key, value });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(mapStorageError(tx.error));
+    });
+  }
+
+  async function deleteMeta(key) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).delete(key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(mapStorageError(tx.error));
     });
@@ -447,6 +483,9 @@
     getAllDebts,
     putDebt,
     deleteDebt,
+    getMeta,
+    setMeta,
+    deleteMeta,
     clearAllData,
     bulkPutAll,
     compressSlipImage,

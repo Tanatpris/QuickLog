@@ -350,13 +350,17 @@
         <!-- Actions in Bottom-Friendly Order -->
         <div class="backup-actions">
           <button type="button" class="btn btn--primary btn--block" id="btn-export-json">
-            <span>⬇ บันทึกไฟล์สำรอง (.json)</span>
-            <small>เก็บครบทุกรายการ รับ-จ่าย, สลิป และหนี้ค้างชำระ</small>
+            <span id="export-json-label">⬇ บันทึกไฟล์สำรอง (quicklog-backup.json)</span>
+            <small id="export-json-hint">ใช้ชื่อไฟล์เดิมเพื่อเขียนทับไฟล์เก่าได้ง่าย</small>
+          </button>
+
+          <button type="button" class="btn btn--secondary btn--block btn--sm" id="btn-change-backup-file" hidden>
+            <span>📁 เปลี่ยนตำแหน่งไฟล์สำรอง (.json)</span>
           </button>
 
           <button type="button" class="btn btn--secondary btn--block" id="btn-export-csv">
-            <span>📊 ส่งออกตาราง (.csv)</span>
-            <small>เปิดดูใน Excel / Google Sheets</small>
+            <span>📊 ส่งออกตาราง (quicklog-ledger.csv)</span>
+            <small>เปิดดูใน Excel / Google Sheets / Numbers</small>
           </button>
 
           <button type="button" class="btn btn--outline btn--block" id="btn-import-json">

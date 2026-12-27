@@ -15,6 +15,10 @@
   const THEME_KEY = 'quicklog_theme';
   const DRAFT_KEY = 'quicklog_draft';
   const LAST_BACKUP_KEY = 'quicklog_last_backup';
+  const BACKUP_JSON_FILENAME = 'quicklog-backup.json';
+  const BACKUP_CSV_FILENAME = 'quicklog-ledger.csv';
+  const HANDLE_KEY_JSON = 'backupJsonHandle';
+  const HANDLE_KEY_CSV = 'backupCsvHandle';
 
   const CATEGORIES = {
     expense: ['อาหาร', 'เดินทาง', 'ของใช้', 'บิล/ค่าน้ำไฟ', 'ช้อปปิ้ง', 'อื่นๆ'],
@@ -134,6 +138,9 @@
     backupErrorText: $('backup-error-text'),
     btnRetryImport: $('btn-retry-import'),
     btnExportJson: $('btn-export-json'),
+    exportJsonLabel: $('export-json-label'),
+    exportJsonHint: $('export-json-hint'),
+    btnChangeBackupFile: $('btn-change-backup-file'),
     btnExportCsv: $('btn-export-csv'),
     btnImportJson: $('btn-import-json'),
     inputImportFile: $('input-import-file'),
@@ -1601,6 +1608,61 @@
 
   /* ==================== Backup & Restore ==================== */
 
+  function supportsFileSystemAccess() {
+    return typeof window.showSaveFilePicker === 'function';
+  }
+
+  function createShareFile(content, filename, mimeType) {
+    try {
+      return new File([content], filename, { type: mimeType.split(';')[0] });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function canShareFile(file) {
+    try {
+      return (
+        Boolean(file) &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function updateBackupButtonHint() {
+    if (supportsFileSystemAccess()) {
+      let savedHandle = null;
+      try {
+        savedHandle = await DB.getMeta(HANDLE_KEY_JSON);
+      } catch (_) {}
+
+      if (savedHandle && savedHandle.name) {
+        els.exportJsonLabel.textContent = `⬇ บันทึกทับไฟล์เดิม (${savedHandle.name})`;
+        els.exportJsonHint.textContent = 'เขียนทับไฟล์เดิมทันที ไม่มีไฟล์ซ้ำ';
+        els.btnChangeBackupFile.hidden = false;
+      } else {
+        els.exportJsonLabel.textContent = `⬇ บันทึกไฟล์สำรอง (${BACKUP_JSON_FILENAME})`;
+        els.exportJsonHint.textContent = 'เลือกตำแหน่งครั้งแรก ครั้งถัดไปเขียนทับไฟล์เดิมทันที';
+        els.btnChangeBackupFile.hidden = true;
+      }
+      return;
+    }
+
+    els.btnChangeBackupFile.hidden = true;
+    const probe = createShareFile('{}', BACKUP_JSON_FILENAME, 'application/json');
+    if (canShareFile(probe)) {
+      els.exportJsonLabel.textContent = `⬇ บันทึกไฟล์สำรอง (${BACKUP_JSON_FILENAME})`;
+      els.exportJsonHint.textContent = 'เลือก "บันทึกไปยังแอปไฟล์" → กด "แทนที่" เพื่อทับไฟล์เก่า';
+    } else {
+      els.exportJsonLabel.textContent = `⬇ บันทึกไฟล์สำรอง (${BACKUP_JSON_FILENAME})`;
+      els.exportJsonHint.textContent = 'ใช้ชื่อไฟล์เดิมคงที่ เก็บครบรับ-จ่าย สลิป และหนี้';
+    }
+  }
+
   function renderBackupStats() {
     const total = state.entries.length;
     const totalDebts = state.debts.length;
@@ -1636,6 +1698,7 @@
 
     const daysSinceBackup = lastTs ? (Date.now() - lastTs) / 86400000 : Infinity;
     els.backupReminder.hidden = !((total + totalDebts) > 0 && daysSinceBackup > 14);
+    updateBackupButtonHint();
   }
 
   function triggerDownload(content, filename, mimeType) {
@@ -1650,27 +1713,142 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function exportJsonBackup() {
+  async function saveWithOverwrite(content, options) {
+    const { filename, mimeType, handleKey, description, extension, forcePickNew, shareTitle } = options;
+
+    // Tier 1: Desktop Chrome/Edge — File System Access API (true silent in-place overwrite)
+    if (supportsFileSystemAccess()) {
+      let handle = null;
+      if (!forcePickNew) {
+        try {
+          handle = await DB.getMeta(handleKey);
+        } catch (_) {}
+      }
+
+      if (handle) {
+        try {
+          let perm = await handle.queryPermission({ mode: 'readwrite' });
+          if (perm !== 'granted') {
+            perm = await handle.requestPermission({ mode: 'readwrite' });
+          }
+          if (perm !== 'granted') handle = null;
+        } catch (_) {
+          handle = null;
+        }
+      }
+
+      if (!handle) {
+        try {
+          handle = await window.showSaveFilePicker({
+            suggestedName: filename,
+            types: [{ description, accept: { [mimeType.split(';')[0]]: [extension] } }]
+          });
+          try {
+            await DB.setMeta(handleKey, handle);
+          } catch (_) {}
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            return { status: 'cancelled' };
+          }
+          handle = null;
+        }
+      }
+
+      if (handle) {
+        try {
+          const writable = await handle.createWritable();
+          await writable.write(content);
+          await writable.close();
+          return { status: 'overwritten', filename: handle.name || filename };
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            return { status: 'cancelled' };
+          }
+          // Saved handle may point to a moved/deleted file; clear it and re-pick next time
+          try {
+            await DB.deleteMeta(handleKey);
+          } catch (_) {}
+        }
+      }
+    }
+
+    // Tier 2: iOS Safari / Mobile — Web Share Sheet (Save to Files -> Replace existing file!)
+    const file = createShareFile(content, filename, mimeType);
+    if (canShareFile(file)) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: shareTitle || filename
+        });
+        return { status: 'shared', filename };
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          return { status: 'cancelled' };
+        }
+        // Non-cancel failure falls through to standard download
+      }
+    }
+
+    // Tier 3: Standard fixed-filename download fallback
+    triggerDownload(content, filename, mimeType);
+    return { status: 'downloaded', filename };
+  }
+
+  async function exportJsonBackup(forcePickNew) {
     haptic(14);
     els.backupError.hidden = true;
     const json = DB.buildBackupJson(state.entries, state.debts);
-    const filename = buildTimestampFilename('quick-slip-backup', 'json');
-    triggerDownload(json, filename, 'application/json;charset=utf-8');
+
+    const result = await saveWithOverwrite(json, {
+      filename: BACKUP_JSON_FILENAME,
+      mimeType: 'application/json;charset=utf-8',
+      handleKey: HANDLE_KEY_JSON,
+      description: 'QuickLog Backup JSON',
+      extension: '.json',
+      forcePickNew: Boolean(forcePickNew),
+      shareTitle: 'ไฟล์สำรองข้อมูล จดไว'
+    });
+
+    if (result.status === 'cancelled') return;
 
     try {
       localStorage.setItem(LAST_BACKUP_KEY, String(Date.now()));
     } catch (_) {}
     renderBackupStats();
-    showToast(`⬇ บันทึกไฟล์ ${filename} แล้ว`, null, 3000);
+
+    if (result.status === 'overwritten') {
+      showToast(`✓ เขียนทับไฟล์ ${result.filename} เรียบร้อยแล้ว`, null, 3000);
+    } else if (result.status === 'shared') {
+      showToast(`✓ ส่งออก ${result.filename} แล้ว (กด "แทนที่" ในแอปไฟล์เพื่อทับไฟล์เก่า)`, null, 3600);
+    } else {
+      showToast(`⬇ บันทึกไฟล์ ${result.filename} แล้ว`, null, 3000);
+    }
   }
 
-  function exportCsvBackup() {
+  async function exportCsvBackup() {
     haptic(14);
     els.backupError.hidden = true;
     const csv = DB.buildCsv(state.entries);
-    const filename = buildTimestampFilename('quick-slip-ledger', 'csv');
-    triggerDownload(csv, filename, 'text/csv;charset=utf-8');
-    showToast(`📊 ส่งออกไฟล์ ${filename} แล้ว`, null, 3000);
+
+    const result = await saveWithOverwrite(csv, {
+      filename: BACKUP_CSV_FILENAME,
+      mimeType: 'text/csv;charset=utf-8',
+      handleKey: HANDLE_KEY_CSV,
+      description: 'QuickLog Ledger CSV',
+      extension: '.csv',
+      forcePickNew: false,
+      shareTitle: 'ตารางรายรับ-รายจ่าย จดไว'
+    });
+
+    if (result.status === 'cancelled') return;
+
+    if (result.status === 'overwritten') {
+      showToast(`✓ เขียนทับไฟล์ ${result.filename} เรียบร้อยแล้ว`, null, 3000);
+    } else if (result.status === 'shared') {
+      showToast(`📊 ส่งออก ${result.filename} แล้ว`, null, 3000);
+    } else {
+      showToast(`📊 ส่งออกไฟล์ ${result.filename} แล้ว`, null, 3000);
+    }
   }
 
   async function handleImportFilePicked(file) {
@@ -2121,7 +2299,8 @@
     });
 
     // Backup & Import wiring
-    els.btnExportJson.addEventListener('click', exportJsonBackup);
+    els.btnExportJson.addEventListener('click', () => exportJsonBackup(false));
+    els.btnChangeBackupFile.addEventListener('click', () => exportJsonBackup(true));
     els.btnExportCsv.addEventListener('click', exportCsvBackup);
     els.btnImportJson.addEventListener('click', () => {
       haptic(10);
