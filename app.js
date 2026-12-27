@@ -11,14 +11,18 @@
   'use strict';
 
   const DB = window.QuickSlipDB;
+  const XLSX = window.QuickSlipXLSX;
+  const Sync = window.QuickSlipSync;
 
   const THEME_KEY = 'quicklog_theme';
   const DRAFT_KEY = 'quicklog_draft';
   const LAST_BACKUP_KEY = 'quicklog_last_backup';
   const BACKUP_JSON_FILENAME = 'quicklog-backup.json';
   const BACKUP_CSV_FILENAME = 'quicklog-ledger.csv';
+  const BACKUP_XLSX_FILENAME = 'quicklog-report.xlsx';
   const HANDLE_KEY_JSON = 'backupJsonHandle';
   const HANDLE_KEY_CSV = 'backupCsvHandle';
+  const HANDLE_KEY_XLSX = 'backupXlsxHandle';
 
   const CATEGORIES = {
     expense: ['อาหาร', 'เดินทาง', 'ของใช้', 'บิล/ค่าน้ำไฟ', 'ช้อปปิ้ง', 'อื่นๆ'],
@@ -51,7 +55,11 @@
     editCategory: '',
     editSlip: null, // { dataUrl, sizeBytes } | null
     // Import modal state
-    pendingImport: null, // { filename, entries, debts }
+    pendingImport: null, // { filename, entries, debts, fromSync }
+    // Sync modal state
+    syncSession: null,
+    syncMode: null, // 'send' | 'receive'
+    syncCode: '',
     // Toast timer & undo callback
     toastTimer: null,
     undoCallback: null
@@ -137,6 +145,9 @@
     backupError: $('backup-error'),
     backupErrorText: $('backup-error-text'),
     btnRetryImport: $('btn-retry-import'),
+    btnSyncSend: $('btn-sync-send'),
+    btnSyncReceive: $('btn-sync-receive'),
+    btnExportXlsx: $('btn-export-xlsx'),
     btnExportJson: $('btn-export-json'),
     exportJsonLabel: $('export-json-label'),
     exportJsonHint: $('export-json-hint'),
@@ -178,8 +189,28 @@
     importDebtCount: $('import-debt-count'),
     importNewCount: $('import-new-count'),
     importSlipCount: $('import-slip-count'),
+    btnImportExportXlsx: $('btn-import-export-xlsx'),
     btnImportMerge: $('btn-import-merge'),
     btnImportReplace: $('btn-import-replace'),
+
+    // Sync Modal
+    modalSync: $('modal-sync'),
+    syncModalTitle: $('sync-modal-title'),
+    btnCloseSync: $('btn-close-sync'),
+    syncPanelSend: $('sync-panel-send'),
+    syncCodeDisplay: $('sync-code-display'),
+    btnCopySyncCode: $('btn-copy-sync-code'),
+    syncPanelReceive: $('sync-panel-receive'),
+    inputSyncCode: $('input-sync-code'),
+    syncStatusBox: $('sync-status-box'),
+    syncStatusText: $('sync-status-text'),
+    syncProgressFill: $('sync-progress-fill'),
+    syncProgressPct: $('sync-progress-pct'),
+    syncError: $('sync-error'),
+    syncErrorText: $('sync-error-text'),
+    btnSyncCancel: $('btn-sync-cancel'),
+    btnSyncConnect: $('btn-sync-connect'),
+    btnSyncRegenerate: $('btn-sync-regenerate'),
 
     // Debt Add/Edit Modal
     modalDebt: $('modal-debt'),
@@ -1702,7 +1733,7 @@
   }
 
   function triggerDownload(content, filename, mimeType) {
-    const blob = new Blob([content], { type: mimeType });
+    const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -1825,6 +1856,38 @@
     }
   }
 
+  async function exportExcelReport(entriesOverride, debtsOverride) {
+    haptic(14);
+    els.backupError.hidden = true;
+    const entries = entriesOverride || state.entries;
+    const debts = debtsOverride || state.debts;
+
+    try {
+      const xlsxBlob = XLSX.buildExcelBlob(entries, debts);
+      const result = await saveWithOverwrite(xlsxBlob, {
+        filename: BACKUP_XLSX_FILENAME,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        handleKey: HANDLE_KEY_XLSX,
+        description: 'Excel Workbook',
+        extension: '.xlsx',
+        forcePickNew: false,
+        shareTitle: 'รายงาน Excel รายรับ-รายจ่าย จดไว'
+      });
+
+      if (result.status === 'cancelled') return;
+
+      if (result.status === 'overwritten') {
+        showToast(`📗 เขียนทับ Excel (${result.filename}) เรียบร้อยแล้ว`, null, 3200);
+      } else if (result.status === 'shared') {
+        showToast(`📗 ส่งออก ${result.filename} แล้ว (กด "แทนที่" เพื่อทับไฟล์เดิม)`, null, 3600);
+      } else {
+        showToast(`📗 ดาวน์โหลด ${result.filename} แล้ว`, null, 3200);
+      }
+    } catch (err) {
+      showToast('⚠️ สร้างไฟล์ Excel ไม่สำเร็จ: ' + (err.message || ''), null, 3500);
+    }
+  }
+
   async function exportCsvBackup() {
     haptic(14);
     els.backupError.hidden = true;
@@ -1851,6 +1914,36 @@
     }
   }
 
+  function openImportPreview(filename, parsed, fromSync) {
+    const existingIds = new Set(state.entries.map((e) => e.id));
+    const existingDebtIds = new Set(state.debts.map((d) => d.id));
+    let newCount = 0;
+    let slipCount = 0;
+    for (const item of parsed.entries) {
+      if (!existingIds.has(item.id)) newCount++;
+      if (item.slipDataUrl) slipCount++;
+    }
+    for (const item of parsed.debts) {
+      if (!existingDebtIds.has(item.id)) newCount++;
+    }
+
+    state.pendingImport = {
+      filename,
+      entries: parsed.entries,
+      debts: parsed.debts,
+      fromSync: Boolean(fromSync)
+    };
+
+    els.importFilename.textContent = filename;
+    els.importCount.textContent = parsed.entries.length.toLocaleString('th-TH') + ' รายการ';
+    els.importDebtCount.textContent = parsed.debts.length.toLocaleString('th-TH') + ' รายการ';
+    els.importNewCount.textContent = newCount.toLocaleString('th-TH') + ' รายการ';
+    els.importSlipCount.textContent = slipCount.toLocaleString('th-TH') + ' รูป';
+    els.btnImportExportXlsx.hidden = !fromSync;
+    els.modalImport.hidden = false;
+    haptic(12);
+  }
+
   async function handleImportFilePicked(file) {
     if (!file) return;
     els.backupError.hidden = true;
@@ -1858,38 +1951,146 @@
     try {
       const text = await file.text();
       const parsed = DB.parseBackupFile(text);
-
-      const existingIds = new Set(state.entries.map((e) => e.id));
-      const existingDebtIds = new Set(state.debts.map((d) => d.id));
-      let newCount = 0;
-      let slipCount = 0;
-      for (const item of parsed.entries) {
-        if (!existingIds.has(item.id)) newCount++;
-        if (item.slipDataUrl) slipCount++;
-      }
-      for (const item of parsed.debts) {
-        if (!existingDebtIds.has(item.id)) newCount++;
-      }
-
-      state.pendingImport = {
-        filename: file.name,
-        entries: parsed.entries,
-        debts: parsed.debts
-      };
-
-      els.importFilename.textContent = file.name;
-      els.importCount.textContent = parsed.entries.length.toLocaleString('th-TH') + ' รายการ';
-      els.importDebtCount.textContent = parsed.debts.length.toLocaleString('th-TH') + ' รายการ';
-      els.importNewCount.textContent = newCount.toLocaleString('th-TH') + ' รายการ';
-      els.importSlipCount.textContent = slipCount.toLocaleString('th-TH') + ' รูป';
-      els.modalImport.hidden = false;
-      haptic(12);
+      openImportPreview(file.name, parsed, false);
     } catch (err) {
       haptic([20, 40, 20]);
       els.backupErrorText.textContent = err.message || 'ไม่สามารถอ่านไฟล์สำรองนี้ได้';
       els.backupError.hidden = false;
     } finally {
       els.inputImportFile.value = '';
+    }
+  }
+
+  /* ==================== P2P Encrypted Sync Modal ==================== */
+
+  function stopSyncSession() {
+    if (state.syncSession && typeof state.syncSession.destroy === 'function') {
+      state.syncSession.destroy();
+    }
+    state.syncSession = null;
+  }
+
+  function closeSyncModal() {
+    stopSyncSession();
+    state.syncMode = null;
+    state.syncCode = '';
+    els.modalSync.hidden = true;
+  }
+
+  function formatSixDigitCode(code) {
+    const clean = String(code || '').replace(/\D/g, '').slice(0, 6);
+    return clean.length > 3 ? clean.slice(0, 3) + ' ' + clean.slice(3) : clean;
+  }
+
+  function setSyncProgress(pct, statusText) {
+    els.syncStatusBox.hidden = false;
+    if (statusText != null) els.syncStatusText.textContent = statusText;
+    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    els.syncProgressFill.style.width = clamped + '%';
+    els.syncProgressPct.textContent = clamped + '%';
+  }
+
+  function showSyncError(msg) {
+    els.syncErrorText.textContent = msg;
+    els.syncError.hidden = false;
+  }
+
+  async function openSyncSendModal() {
+    stopSyncSession();
+    state.syncMode = 'send';
+    state.syncCode = '';
+
+    els.syncModalTitle.textContent = '📤 ส่งข้อมูลไปอีกเครื่อง';
+    els.syncPanelSend.hidden = false;
+    els.syncPanelReceive.hidden = true;
+    els.btnSyncConnect.hidden = true;
+    els.btnSyncRegenerate.hidden = false;
+    els.syncError.hidden = true;
+    els.syncCodeDisplay.textContent = '... ...';
+    setSyncProgress(0, 'กำลังเตรียมรหัสเข้ารหัส 6 หลัก...');
+    els.modalSync.hidden = false;
+
+    try {
+      const session = await Sync.startSenderSession(
+        () => DB.buildBackupJson(state.entries, state.debts),
+        {
+          onStatus: (text) => setSyncProgress(parseInt(els.syncProgressPct.textContent, 10) || 0, text),
+          onProgress: (pct) => setSyncProgress(pct),
+          onComplete: () => {
+            haptic([15, 30, 15]);
+            setSyncProgress(100, '✓ ส่งข้อมูลครบถ้วนและอีกเครื่องรับเรียบร้อยแล้ว!');
+            showToast('✓ ส่งข้อมูลไปอีกเครื่องสำเร็จแล้ว', null, 3500);
+          },
+          onError: (msg) => {
+            haptic([20, 40, 20]);
+            showSyncError(msg);
+          }
+        }
+      );
+
+      state.syncSession = session;
+      state.syncCode = session.code;
+      els.syncCodeDisplay.textContent = formatSixDigitCode(session.code);
+    } catch (err) {
+      showSyncError(err.message || 'ไม่สามารถสร้างรหัสเชื่อมต่อได้');
+    }
+  }
+
+  function openSyncReceiveModal() {
+    stopSyncSession();
+    state.syncMode = 'receive';
+    state.syncCode = '';
+
+    els.syncModalTitle.textContent = '📥 รับข้อมูลจากอีกเครื่อง';
+    els.syncPanelSend.hidden = true;
+    els.syncPanelReceive.hidden = false;
+    els.btnSyncConnect.hidden = false;
+    els.btnSyncConnect.disabled = false;
+    els.btnSyncRegenerate.hidden = true;
+    els.syncError.hidden = true;
+    els.syncStatusBox.hidden = true;
+    els.inputSyncCode.value = '';
+    els.modalSync.hidden = false;
+    setTimeout(() => els.inputSyncCode.focus(), 160);
+  }
+
+  async function startReceiveConnect() {
+    const clean = els.inputSyncCode.value.replace(/\D/g, '');
+    if (clean.length !== 6) {
+      showSyncError('กรุณากรอกรหัส 6 หลักให้ครบถ้วน');
+      els.inputSyncCode.focus();
+      return;
+    }
+
+    stopSyncSession();
+    els.syncError.hidden = true;
+    els.btnSyncConnect.disabled = true;
+    setSyncProgress(0, 'กำลังค้นหาเครื่องส่ง...');
+
+    try {
+      state.syncSession = await Sync.startReceiverSession(clean, {
+        onStatus: (text) => setSyncProgress(parseInt(els.syncProgressPct.textContent, 10) || 0, text),
+        onProgress: (pct) => setSyncProgress(pct),
+        onReceived: (jsonText) => {
+          try {
+            const parsed = DB.parseBackupFile(jsonText);
+            closeSyncModal();
+            openImportPreview(`ซิงก์จากรหัส ${formatSixDigitCode(clean)}`, parsed, true);
+            showToast('✓ รับข้อมูลเข้ารหัสสำเร็จ! เลือกโหลด Excel หรือผสานได้เลย', null, 3800);
+          } catch (parseErr) {
+            els.btnSyncConnect.disabled = false;
+            showSyncError(parseErr.message || 'ข้อมูลที่ได้รับไม่ถูกต้อง');
+          }
+        },
+        onError: (msg) => {
+          haptic([20, 40, 20]);
+          els.btnSyncConnect.disabled = false;
+          showSyncError(msg);
+        }
+      });
+    } catch (err) {
+      els.btnSyncConnect.disabled = false;
+      showSyncError(err.message || 'เชื่อมต่อไม่สำเร็จ');
     }
   }
 
@@ -2184,13 +2385,18 @@
         closePayDebtModal();
         return;
       }
+      if (!els.modalSync.hidden && ev.key === 'Escape') {
+        closeSyncModal();
+        return;
+      }
 
       if (
         state.currentView !== 'quick' ||
         !els.modalEdit.hidden ||
         !els.modalImport.hidden ||
         !els.modalDebt.hidden ||
-        !els.modalDebtPay.hidden
+        !els.modalDebtPay.hidden ||
+        !els.modalSync.hidden
       ) {
         return;
       }
@@ -2299,9 +2505,58 @@
     });
 
     // Backup & Import wiring
+    els.btnSyncSend.addEventListener('click', () => {
+      haptic(10);
+      openSyncSendModal();
+    });
+    els.btnSyncReceive.addEventListener('click', () => {
+      haptic(10);
+      openSyncReceiveModal();
+    });
+    els.btnExportXlsx.addEventListener('click', () => exportExcelReport());
     els.btnExportJson.addEventListener('click', () => exportJsonBackup(false));
     els.btnChangeBackupFile.addEventListener('click', () => exportJsonBackup(true));
     els.btnExportCsv.addEventListener('click', exportCsvBackup);
+
+    // Sync modal wiring
+    els.btnCloseSync.addEventListener('click', closeSyncModal);
+    els.btnSyncCancel.addEventListener('click', closeSyncModal);
+    els.modalSync.addEventListener('click', (ev) => {
+      if (ev.target === els.modalSync) closeSyncModal();
+    });
+    els.btnSyncRegenerate.addEventListener('click', () => {
+      haptic(10);
+      openSyncSendModal();
+    });
+    els.btnSyncConnect.addEventListener('click', () => {
+      haptic(10);
+      startReceiveConnect();
+    });
+    els.inputSyncCode.addEventListener('input', () => {
+      const clean = els.inputSyncCode.value.replace(/\D/g, '').slice(0, 6);
+      els.inputSyncCode.value = formatSixDigitCode(clean);
+      els.syncError.hidden = true;
+    });
+    els.inputSyncCode.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        startReceiveConnect();
+      }
+    });
+    els.btnCopySyncCode.addEventListener('click', async () => {
+      if (!state.syncCode) return;
+      haptic(10);
+      try {
+        await navigator.clipboard.writeText(state.syncCode);
+        showToast('📋 คัดลอกรหัส ' + formatSixDigitCode(state.syncCode) + ' แล้ว', null, 2000);
+      } catch (_) {
+        showToast('รหัสคือ: ' + formatSixDigitCode(state.syncCode), null, 2500);
+      }
+    });
+    els.btnImportExportXlsx.addEventListener('click', () => {
+      if (!state.pendingImport) return;
+      exportExcelReport(state.pendingImport.entries, state.pendingImport.debts);
+    });
     els.btnImportJson.addEventListener('click', () => {
       haptic(10);
       els.backupError.hidden = true;

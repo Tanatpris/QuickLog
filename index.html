@@ -338,6 +338,27 @@
           </div>
         </div>
 
+        <!-- P2P Direct Sync Card (Phone <-> PC Encrypted) -->
+        <div class="card sync-card">
+          <div class="sync-card__head">
+            <h2 class="card__title">ซิงก์ตรง มือถือ ↔ คอม (รหัส 6 หลัก)</h2>
+            <span class="sync-badge">🔒 เข้ารหัส E2EE</span>
+          </div>
+          <p class="sync-card__desc">
+            ส่งข้อมูลตรงข้ามเครื่องโดยไม่ผ่านคลาวด์ จดบนมือถือแล้วเปิดคอมพิมพ์รหัสเพื่อโหลด Excel ได้ทันที
+          </p>
+          <div class="sync-btn-grid">
+            <button type="button" class="btn btn--primary btn--sm" id="btn-sync-send">
+              <span>📤 ส่งข้อมูล</span>
+              <small>สร้างรหัส 6 หลัก</small>
+            </button>
+            <button type="button" class="btn btn--outline btn--sm" id="btn-sync-receive">
+              <span>📥 รับข้อมูล</span>
+              <small>พิมพ์รหัสจากมือถือ</small>
+            </button>
+          </div>
+        </div>
+
         <!-- Backup/Import Error State -->
         <div class="state-card state-card--error state-card--compact" id="backup-error" role="alert" hidden>
           <div class="state-card__icon" aria-hidden="true">⚠️</div>
@@ -349,6 +370,11 @@
 
         <!-- Actions in Bottom-Friendly Order -->
         <div class="backup-actions">
+          <button type="button" class="btn btn--excel btn--block" id="btn-export-xlsx">
+            <span>📗 ส่งออก Excel (quicklog-report.xlsx)</span>
+            <small>แยกฝั่งรายรับ-รายจ่าย + สรุปยอดรวม + หนี้ค้างชำระ</small>
+          </button>
+
           <button type="button" class="btn btn--primary btn--block" id="btn-export-json">
             <span id="export-json-label">⬇ บันทึกไฟล์สำรอง (quicklog-backup.json)</span>
             <small id="export-json-hint">ใช้ชื่อไฟล์เดิมเพื่อเขียนทับไฟล์เก่าได้ง่าย</small>
@@ -359,8 +385,8 @@
           </button>
 
           <button type="button" class="btn btn--secondary btn--block" id="btn-export-csv">
-            <span>📊 ส่งออกตาราง (quicklog-ledger.csv)</span>
-            <small>เปิดดูใน Excel / Google Sheets / Numbers</small>
+            <span>📊 ส่งออกตาราง CSV (quicklog-ledger.csv)</span>
+            <small>ไฟล์ข้อความตารางอย่างง่าย</small>
           </button>
 
           <button type="button" class="btn btn--outline btn--block" id="btn-import-json">
@@ -518,6 +544,9 @@
       </div>
 
       <div class="bottom-sheet__footer bottom-sheet__footer--col">
+        <button type="button" class="btn btn--excel btn--block" id="btn-import-export-xlsx" hidden>
+          📗 ดาวน์โหลด Excel (.xlsx) จากข้อมูลนี้ทันที
+        </button>
         <button type="button" class="btn btn--primary btn--block" id="btn-import-merge">
           ➕ ผสานเข้ากับข้อมูลเดิม (แนะนำ)
         </button>
@@ -671,6 +700,71 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: P2P ENCRYPTED SYNC SHEET ==================== -->
+  <div class="modal-backdrop" id="modal-sync" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
+      <div class="bottom-sheet__header">
+        <h2 class="bottom-sheet__title" id="sync-modal-title">ซิงก์ข้อมูลข้ามเครื่อง</h2>
+        <button type="button" class="icon-btn" id="btn-close-sync" aria-label="ปิดหน้าต่างซิงก์">✕</button>
+      </div>
+
+      <div class="bottom-sheet__body">
+        <!-- SEND MODE PANEL -->
+        <div id="sync-panel-send" hidden>
+          <p class="helper-text">
+            เปิดหน้านี้ค้างไว้บนเครื่องนี้ แล้วพิมพ์รหัส 6 หลักด้านล่างบนคอมพิวเตอร์หรืออีกเครื่อง:
+          </p>
+          <div class="sync-code-box">
+            <div class="sync-code-value tnum" id="sync-code-display">--- ---</div>
+            <button type="button" class="btn btn--secondary btn--sm" id="btn-copy-sync-code">📋 คัดลอกรหัส</button>
+          </div>
+          <p class="sync-security-note">🔒 ข้อมูลถูกเข้ารหัส AES-GCM 256-bit ด้วยรหัสนี้ก่อนส่งตรง (P2P)</p>
+        </div>
+
+        <!-- RECEIVE MODE PANEL -->
+        <div id="sync-panel-receive" hidden>
+          <p class="helper-text">
+            พิมพ์รหัส 6 หลักที่แสดงอยู่บนมือถือ เพื่อดึงข้อมูลทั้งหมดมาที่เครื่องนี้โดยตรง:
+          </p>
+          <div class="field-group">
+            <label class="field-label" for="input-sync-code">รหัส 6 หลัก</label>
+            <input
+              type="text"
+              inputmode="numeric"
+              pattern="[0-9]*"
+              maxlength="7"
+              id="input-sync-code"
+              class="text-input sync-code-input tnum"
+              placeholder="000 000"
+              autocomplete="off"
+            />
+          </div>
+        </div>
+
+        <!-- LIVE STATUS + PROGRESS -->
+        <div class="sync-status-box" id="sync-status-box" hidden>
+          <div class="sync-status-text" id="sync-status-text">กำลังเตรียมการ...</div>
+          <div class="debt-progress__bar">
+            <div class="debt-progress__fill" id="sync-progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="sync-progress-pct tnum" id="sync-progress-pct">0%</div>
+        </div>
+
+        <!-- SYNC ERROR STATE -->
+        <div class="inline-alert" id="sync-error" role="alert" hidden>
+          <span class="inline-alert__icon" aria-hidden="true">⚠️</span>
+          <span class="inline-alert__text" id="sync-error-text"></span>
+        </div>
+      </div>
+
+      <div class="bottom-sheet__footer">
+        <button type="button" class="btn btn--secondary" id="btn-sync-cancel">ปิด</button>
+        <button type="button" class="btn btn--primary btn--flex" id="btn-sync-connect" hidden>🔗 เชื่อมต่อและรับข้อมูล</button>
+        <button type="button" class="btn btn--outline btn--flex" id="btn-sync-regenerate" hidden>🔄 สร้างรหัสใหม่</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: FULLSCREEN SLIP VIEWER ==================== -->
   <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="ดูรูปสลิปขนาดเต็ม">
     <div class="lightbox__bar">
@@ -683,6 +777,8 @@
   </div>
 
   <script src="db.js"></script>
+  <script src="xlsx.js"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
